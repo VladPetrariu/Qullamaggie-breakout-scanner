@@ -384,7 +384,7 @@ Full quintile breakdowns and methodology details are in [`test_results/`](test_r
 - **End-of-day data only** — yfinance provides daily bars, not intraday. Use this for pre-market watchlist building, not live entries
 - **Catalyst detection is approximate** — volume spikes are a proxy for actual news events (earnings, FDA, contracts)
 - **Ranking has modest, regime-dependent edge** — backtesting shows 51.8% average win rate across 6 time windows (range: 46.6%-56.1%). Edge strongest in favorable markets, weakest in mixed/choppy conditions
-- **Download gap on scheduled runs** — the launchd runs currently fail to download about a third of tickers, mega-caps included, so those runs rank roughly 1,200–1,650 stocks a day rather than the full liquid set. The data preflight doesn't flag it yet ([#12](https://github.com/VladPetrariu/Qullamaggie-breakout-scanner/issues/12)). Manual runs from a terminal haven't shown the problem. Separately, occasional yfinance throttling on a first run is normal
+- **Live results before 2026-12-28 came from a partial universe** — launchd's 256 open-file limit made the scheduled runs lose about a third of their tickers, mega-caps included, so they ranked roughly 1,100–1,650 stocks a day instead of about 2,100. The scanner now raises that limit at startup, retries tickers that come back empty, and prints how many are missing ([#12](https://github.com/VladPetrariu/Qullamaggie-breakout-scanner/issues/12)). The backtests weren't affected. Separately, occasional yfinance throttling on a first run is normal
 
 ## Background
 

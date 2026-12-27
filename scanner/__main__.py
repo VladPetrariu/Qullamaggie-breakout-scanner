@@ -16,7 +16,7 @@ from .config import (
     SCANS_DIR,
 )
 from .dashboard import compute_deltas, generate_dashboard, load_prior_scan, open_dashboard, save_scan_json
-from .data import download_prices
+from .data import download_prices, raise_open_file_limit
 from .market_calendar import is_trading_day
 from .preflight import check_price_data, describe
 from .factors.breakout_level import compute_breakout_level
@@ -348,6 +348,7 @@ def _parse_equity_arg(argv: list[str]) -> float:
 
 
 if __name__ == "__main__":
+    raise_open_file_limit()
     if "--watch" in sys.argv:
         from .watcher import watch
         watch()

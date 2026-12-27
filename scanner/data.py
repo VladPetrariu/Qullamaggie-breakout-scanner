@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pandas as pd
 import yfinance as yf
 from tqdm import tqdm
@@ -11,10 +13,35 @@ from .config import (
     BENCHMARK_FETCH_RETRIES,
     BENCHMARK_TICKERS,
     CACHE_PRICES_TTL_HOURS,
+    CHUNK_RETRIES,
+    CHUNK_RETRY_WAIT_S,
     DOWNLOAD_CHUNK_SIZE,
+    OPEN_FILE_LIMIT,
     PREFLIGHT_BENCHMARKS,
     PRICE_HISTORY_PERIOD,
 )
+
+
+def raise_open_file_limit(target: int = OPEN_FILE_LIMIT) -> None:
+    """Raise this process's soft open-file limit to at least *target*.
+
+    launchd starts jobs with a soft limit of 256. A yfinance batch needs
+    400+ (sockets, plus a sqlite connection per download thread), so every
+    scheduled run silently lost about a third of its tickers (#12).
+    """
+    try:
+        import resource
+    except ImportError:
+        return  # Windows has no such limit
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY:
+        target = min(target, hard)
+    if soft == resource.RLIM_INFINITY or soft >= target:
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+    except (ValueError, OSError) as exc:
+        print(f"  Warning: open-file limit stays at {soft} ({exc}) — downloads may be incomplete")
 
 
 def download_prices(
@@ -58,7 +85,7 @@ def download_prices(
     failed_chunks = 0
 
     for chunk in tqdm(chunks, desc="  Downloading prices", unit="batch"):
-        result = _download_chunk(chunk, period)
+        result = _download_chunk_with_retry(chunk, period)
         all_data.update(result)
         if not result:
             failed_chunks += 1
@@ -71,6 +98,13 @@ def download_prices(
     # 500-ticker batches, silently degrading regime and RS inputs.
     bench = _download_benchmarks(period)
     all_data.update(bench)
+
+    missing = [t for t in all_tickers if t not in all_data]
+    if missing:
+        print(
+            f"  Warning: {len(missing):,} of {len(all_tickers):,} requested "
+            f"tickers returned no data ({len(all_data):,} received)"
+        )
 
     if all_data:
         cache.set_df(cache_key, _dict_to_long(all_data))
@@ -96,6 +130,20 @@ def _download_benchmarks(period: str) -> dict[str, pd.DataFrame]:
 _KEEP_COLS = ["Open", "High", "Low", "Close", "Volume"]
 
 
+def _download_chunk_with_retry(
+    tickers: list[str], period: str
+) -> dict[str, pd.DataFrame]:
+    """Download one batch, then re-ask for just the tickers that came back empty."""
+    result = _download_chunk(tickers, period)
+    for _ in range(CHUNK_RETRIES):
+        missing = [t for t in tickers if t not in result]
+        if not missing:
+            break
+        time.sleep(CHUNK_RETRY_WAIT_S)
+        result.update(_download_chunk(missing, period))
+    return result
+
+
 def _download_chunk(tickers: list[str], period: str) -> dict[str, pd.DataFrame]:
     """Download one batch of tickers via yf.download."""
     try:
@@ -115,15 +163,12 @@ def _download_chunk(tickers: list[str], period: str) -> dict[str, pd.DataFrame]:
 
     result: dict[str, pd.DataFrame] = {}
 
-    # Single ticker → flat columns, no MultiIndex
-    if len(tickers) == 1:
-        df = _normalise_columns(raw)
+    # Older yfinance returns flat columns for a single ticker; current
+    # versions return (Price, Ticker) MultiIndex columns even then.
+    if not isinstance(raw.columns, pd.MultiIndex):
+        df = _normalise_columns(raw) if len(tickers) == 1 else None
         if df is not None:
             result[tickers[0]] = df
-        return result
-
-    # Multi-ticker → MultiIndex columns
-    if not isinstance(raw.columns, pd.MultiIndex):
         return result
 
     # Detect column layout: (Price, Ticker) or (Ticker, Price)
