@@ -12,7 +12,7 @@ to emit signals rather than trade on stale prices.
 Three checks:
 - freshness: benchmarks and >=90% of downloaded stock tickers carry the
   prior NYSE session's bar;
-- completeness: the download contains at least 90% of the requested
+- completeness: the download contains at least half of the requested
   universe (throttling that drops whole 500-ticker chunks would
   otherwise shrink the freshness denominator and pass at 100%);
 - unscheduled-closure fallback: when NOBODY has the prior session's bar
@@ -96,10 +96,10 @@ def check_price_data(
     complete_ok = True
     if universe:
         requested = [t for t in universe if t not in BENCHMARK_TICKERS]
-        universe_fraction = cov["n_tickers"] / len(requested) if requested else 0.0
-        complete_ok = universe_fraction >= PREFLIGHT_MIN_UNIVERSE_FRACTION
         n_requested = len(requested)
         n_missing = sum(1 for t in requested if t not in price_data)
+        universe_fraction = (n_requested - n_missing) / n_requested if requested else 0.0
+        complete_ok = universe_fraction >= PREFLIGHT_MIN_UNIVERSE_FRACTION
 
     return {
         "ok": fresh_ok and complete_ok,

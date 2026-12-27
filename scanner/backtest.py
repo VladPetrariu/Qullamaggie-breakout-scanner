@@ -20,10 +20,10 @@ from tqdm import tqdm
 
 from .cache import Cache
 from .config import (
+    BACKTEST_MIN_UNIVERSE_FRACTION,
     CACHE_DIR,
     MIN_AVG_VOLUME,
     MIN_PRICE,
-    PREFLIGHT_MIN_UNIVERSE_FRACTION,
     PROJECT_ROOT,
     VOLUME_AVG_PERIOD,
 )
@@ -73,6 +73,11 @@ _SAVED_FACTORS = [
 # ── Shared data loading ───────────────────────────────────────────────────
 
 
+def _coverage(requested: list[str], price_data: dict[str, pd.DataFrame]) -> float:
+    """Share of *requested* tickers the download returned."""
+    return sum(t in price_data for t in requested) / len(requested) if requested else 0.0
+
+
 def _load_backtest_data() -> tuple[list[str], dict[str, pd.DataFrame]] | None:
     """Download price data for backtesting. Returns (raw_tickers, price_data)."""
     cache = Cache(CACHE_DIR)
@@ -83,19 +88,18 @@ def _load_backtest_data() -> tuple[list[str], dict[str, pd.DataFrame]] | None:
     price_data = download_prices(raw_tickers, cache, period=BACKTEST_PERIOD)
     print(f"  Received data for {len(price_data):,} tickers")
 
-    # Same coverage check as the preflight gate (#12): the backtest shares
-    # the download path, so a throttled download would otherwise silently
-    # backtest about two-thirds of the universe.
-    if raw_tickers:
-        received = sum(1 for t in raw_tickers if t in price_data)
-        coverage = received / len(raw_tickers)
-        if coverage < PREFLIGHT_MIN_UNIVERSE_FRACTION:
+    # Stop rather than overwrite saved results with a partial universe (#12).
+    # The re-download bypasses the cache, which may hold the bad file.
+    if _coverage(raw_tickers, price_data) < BACKTEST_MIN_UNIVERSE_FRACTION:
+        print("  Incomplete download — re-downloading once...")
+        price_data = download_prices(raw_tickers, cache, period=BACKTEST_PERIOD, force=True)
+        coverage = _coverage(raw_tickers, price_data)
+        if coverage < BACKTEST_MIN_UNIVERSE_FRACTION:
             print(
-                f"  WARNING: download holds only {received:,} of "
-                f"{len(raw_tickers):,} requested tickers ({coverage:.0%}), "
-                f"below the {PREFLIGHT_MIN_UNIVERSE_FRACTION:.0%} preflight "
-                "threshold — results cover a partial universe"
+                f"  ERROR: download holds {coverage:.0%} of the requested universe "
+                f"(need {BACKTEST_MIN_UNIVERSE_FRACTION:.0%}) — stopping, saved results unchanged"
             )
+            return None
 
     spy = price_data.get("SPY")
     if spy is None or len(spy) < 200:

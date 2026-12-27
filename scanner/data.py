@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pandas as pd
 import yfinance as yf
 from tqdm import tqdm
@@ -10,27 +12,36 @@ from .cache import Cache
 from .config import (
     BENCHMARK_FETCH_RETRIES,
     BENCHMARK_TICKERS,
-    CACHE_DIR,
     CACHE_PRICES_TTL_HOURS,
+    CHUNK_RETRIES,
+    CHUNK_RETRY_WAIT_S,
     DOWNLOAD_CHUNK_SIZE,
+    OPEN_FILE_LIMIT,
     PREFLIGHT_BENCHMARKS,
     PRICE_HISTORY_PERIOD,
 )
 
 
-def _set_tz_cache_location() -> None:
-    """Point yfinance's timezone cache at a project-local sqlite file.
+def raise_open_file_limit(target: int = OPEN_FILE_LIMIT) -> None:
+    """Raise this process's soft open-file limit to at least *target*.
 
-    The default location is a single sqlite file under the user's cache
-    directory, shared by every yfinance process; with ~14 download threads
-    it is what the recurring ``OperationalError('unable to open database
-    file')`` failures point at (#12). A project-local cache avoids the
-    contention. Called once per download run, before any yf.download.
+    launchd starts jobs with a soft limit of 256. A yfinance batch needs
+    400+ (sockets, plus a sqlite connection per download thread), so every
+    scheduled run silently lost about a third of its tickers (#12).
     """
     try:
-        yf.set_tz_cache_location(str(CACHE_DIR / "yfinance"))
-    except Exception:
-        pass  # older yfinance without the API — downloads still work
+        import resource
+    except ImportError:
+        return  # Windows has no such limit
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY:
+        target = min(target, hard)
+    if soft == resource.RLIM_INFINITY or soft >= target:
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+    except (ValueError, OSError) as exc:
+        print(f"  Warning: open-file limit stays at {soft} ({exc}) — downloads may be incomplete")
 
 
 def download_prices(
@@ -61,8 +72,6 @@ def download_prices(
         if cached_df is not None:
             print(f"  Using cached price data ({cache_key})")
             return _long_to_dict(cached_df)
-
-    _set_tz_cache_location()
 
     # Merge benchmarks into the download list (deduped)
     all_tickers = sorted(set(tickers) | set(BENCHMARK_TICKERS))
@@ -124,17 +133,13 @@ _KEEP_COLS = ["Open", "High", "Low", "Close", "Volume"]
 def _download_chunk_with_retry(
     tickers: list[str], period: str
 ) -> dict[str, pd.DataFrame]:
-    """Download one chunk, retrying the tickers that came back empty once.
-
-    Per-ticker failures inside a batch (throttling, tz-cache contention)
-    are usually transient, and the missing names include mega-caps — on
-    2026-10-28 about 36% of the universe came back empty (#12). One retry
-    of just the missing tickers recovers most of them without re-running
-    the whole 500-ticker batch.
-    """
+    """Download one batch, then re-ask for just the tickers that came back empty."""
     result = _download_chunk(tickers, period)
-    missing = [t for t in tickers if t not in result]
-    if missing:
+    for _ in range(CHUNK_RETRIES):
+        missing = [t for t in tickers if t not in result]
+        if not missing:
+            break
+        time.sleep(CHUNK_RETRY_WAIT_S)
         result.update(_download_chunk(missing, period))
     return result
 
@@ -158,15 +163,12 @@ def _download_chunk(tickers: list[str], period: str) -> dict[str, pd.DataFrame]:
 
     result: dict[str, pd.DataFrame] = {}
 
-    # Single ticker → flat columns, no MultiIndex
-    if len(tickers) == 1:
-        df = _normalise_columns(raw)
+    # Older yfinance returns flat columns for a single ticker; current
+    # versions return (Price, Ticker) MultiIndex columns even then.
+    if not isinstance(raw.columns, pd.MultiIndex):
+        df = _normalise_columns(raw) if len(tickers) == 1 else None
         if df is not None:
             result[tickers[0]] = df
-        return result
-
-    # Multi-ticker → MultiIndex columns
-    if not isinstance(raw.columns, pd.MultiIndex):
         return result
 
     # Detect column layout: (Price, Ticker) or (Ticker, Price)

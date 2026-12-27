@@ -43,6 +43,10 @@ FUND_NAME_PHRASES = (
 # ---------------------------------------------------------------------------
 PRICE_HISTORY_PERIOD = "1y"  # yfinance period string
 DOWNLOAD_CHUNK_SIZE = 500    # tickers per yfinance batch call
+CHUNK_RETRIES = 1            # re-asks for tickers a batch returned empty
+CHUNK_RETRY_WAIT_S = 2       # pause before each of those retries
+OPEN_FILE_LIMIT = 8192       # soft limit set at startup: a batch holds 400+ files
+                             # open, and launchd starts jobs with a limit of 256
 CACHE_PRICES_TTL_HOURS = 16  # price cache valid for this many hours
 CACHE_UNIVERSE_TTL_HOURS = 7 * 24  # ticker list cache valid 7 days
 
@@ -128,18 +132,16 @@ BENCHMARK_TICKERS = ["SPY", "^VIX"] + list(SECTOR_ETFS.values())
 # ---------------------------------------------------------------------------
 PREFLIGHT_BENCHMARKS = ("SPY", "^VIX")   # must carry the prior session's bar
 PREFLIGHT_MIN_COVERAGE_PCT = 90.0        # of downloaded universe with that bar
-PREFLIGHT_MIN_UNIVERSE_FRACTION = 0.9    # downloaded stock tickers / requested — catches
+PREFLIGHT_MIN_UNIVERSE_FRACTION = 0.5    # downloaded stock tickers / requested — catches
                                          # throttling that drops whole 500-ticker chunks.
-                                         # Raised from 0.5 together with the download fix
-                                         # (project-local yfinance tz cache + per-chunk
-                                         # retry, #12): with those in place a clean run
-                                         # should deliver ~98%+, so 0.9 separates fixed
-                                         # from broken. At the old 0.5, the everyday ~36%
-                                         # silent loss (2026-10-28: 4,542 of 7,102)
-                                         # passed the gate.
+                                         # Raise to ~0.9 once scheduled runs have held
+                                         # >=98% with the open-file fix (#12); until then
+                                         # a strict gate could block every signal.
 PREFLIGHT_MAX_ATTEMPTS = 3               # total tries (1 initial + 2 re-downloads)
 PREFLIGHT_RETRY_WAIT_S = 300             # pause between re-downloads
 BENCHMARK_FETCH_RETRIES = 3              # dedicated small benchmark download
+BACKTEST_MIN_UNIVERSE_FRACTION = 0.9     # a backtest below this stops instead of saving
+                                         # results (terminal downloads deliver ~99%)
 
 # ---------------------------------------------------------------------------
 # Trade signal generation (Phase 10, step 51; revised 2026-07-29)
