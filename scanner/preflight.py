@@ -18,7 +18,9 @@ Three checks:
 - unscheduled-closure fallback: when NOBODY has the prior session's bar
   (benchmarks included), that session was almost certainly an
   unscheduled closure (e.g. a mourning day) rather than a bad download
-  — fall back one session instead of hard-failing a healthy day.
+  — fall back one session instead of hard-failing a healthy day. A few
+  dozen tickers with the bar prove the session traded: Yahoo is late
+  with it, and the gate must fail.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import pandas as pd
 from .config import (
     BENCHMARK_TICKERS,
     PREFLIGHT_BENCHMARKS,
+    PREFLIGHT_CLOSURE_MAX_COVERAGE_PCT,
     PREFLIGHT_MIN_COVERAGE_PCT,
     PREFLIGHT_MIN_UNIVERSE_FRACTION,
 )
@@ -73,13 +76,15 @@ def check_price_data(
 
     if (
         not fresh_ok
-        and cov["coverage_pct"] < 2.0
+        and cov["coverage_pct"] <= PREFLIGHT_CLOSURE_MAX_COVERAGE_PCT
         and len(cov["missing_benchmarks"]) == len(PREFLIGHT_BENCHMARKS)
     ):
-        # Nobody at all has the prior session's bar — a bad download still
-        # shows partial coverage, so this pattern means the session likely
+        # Nobody at all has the prior session's bar, so the session likely
         # never traded (unscheduled closure the rule-based calendar can't
-        # know about, e.g. NYSE's 2025-01-09 mourning day).
+        # know about, e.g. NYSE's 2025-01-09 mourning day). The limit has to
+        # sit near zero: when Yahoo is late with a real session, both
+        # benchmarks lack the bar and only ~2% of tickers (mostly warrants,
+        # rights and units) have it, as on 2026-08-18 and 2026-12-23.
         prior2 = previous_trading_day(prior)
         cov2 = _session_coverage(price_data, prior2)
         if not cov2["missing_benchmarks"] and cov2["coverage_pct"] >= min_coverage_pct:

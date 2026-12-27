@@ -132,6 +132,11 @@ BENCHMARK_TICKERS = ["SPY", "^VIX"] + list(SECTOR_ETFS.values())
 # ---------------------------------------------------------------------------
 PREFLIGHT_BENCHMARKS = ("SPY", "^VIX")   # must carry the prior session's bar
 PREFLIGHT_MIN_COVERAGE_PCT = 90.0        # of downloaded universe with that bar
+PREFLIGHT_CLOSURE_MAX_COVERAGE_PCT = 0.1 # above this the session traded, so it is not an
+                                         # unscheduled closure. In the cached downloads no
+                                         # stock has a bar on any closed weekday (2025-01-09
+                                         # included); when Yahoo was late with a real
+                                         # session, at least 1.7% of tickers had it.
 PREFLIGHT_MIN_UNIVERSE_FRACTION = 0.5    # downloaded stock tickers / requested — catches
                                          # throttling that drops whole 500-ticker chunks.
                                          # Raise to ~0.9 once scheduled runs have held
