@@ -187,6 +187,35 @@ def test_preflight_partial_staleness_is_not_a_closure():
     assert result["prior_session"] == "2026-07-28"
 
 
+def _late_bar_download(n_with_bar: int, n: int = 3754):
+    # Scan on Wed Dec 23 2026: both benchmarks and all but *n_with_bar*
+    # tickers stop at Mon Dec 21, one session short.
+    stale, fresh = _frame("2026-12-21"), _frame("2026-12-22")
+    data = {"SPY": stale, "^VIX": stale}
+    for i in range(n):
+        data[f"TK{i}"] = fresh if i < n_with_bar else stale
+    return data
+
+
+def test_preflight_late_yahoo_bar_is_not_a_closure():
+    # 2026-12-23: Yahoo had the Dec 22 bar for 72 of 3,754 tickers and for
+    # neither benchmark. The session traded, so stepping back to Dec 21
+    # would scan prices a day old.
+    result = check_price_data(_late_bar_download(72), date(2026, 12, 23))
+    assert result["ok"] is False
+    assert result["prior_session"] == "2026-12-22"
+    assert result["n_with_prior_bar"] == 72
+    assert result["note"] is None
+
+
+def test_preflight_closure_tolerates_a_stray_bar():
+    # One bad row from Yahoo must not turn a real closure into a lost day.
+    result = check_price_data(_late_bar_download(1), date(2026, 12, 23))
+    assert result["ok"] is True
+    assert result["prior_session"] == "2026-12-21"
+    assert "unscheduled" in result["note"]
+
+
 def test_preflight_benchmarks_excluded_from_coverage():
     # Sector ETF staleness must not sink the universe coverage number.
     data = {"SPY": _frame("2026-07-28"), "^VIX": _frame("2026-07-28"),
